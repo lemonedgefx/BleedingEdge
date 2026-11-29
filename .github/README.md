@@ -1,37 +1,21 @@
-<!--
-Keep this document short & concise,
-linking to external resources instead of including content in-line.
-See 'release/text/readme.html' for the end user read-me.
--->
+BleedingEdge
+============
 
-> [!IMPORTANT]
-> Cloning from this [GitHub mirror](https://github.com/blender/blender) may cause Git LFS errors. To avoid this, use `GIT_LFS_SKIP_SMUDGE=1` when doing your initial clone.  
-> See [the documentation](https://developer.blender.org/docs/handbook/contributing/using_git/clone_update/#github-mirror) for full instructions.
+BleedingEdge is a Blender source fork for developing new creative tools and workflows across 3D creation and compositing. It brings interactive mesh editing into Geometry Nodes, adds artist-focused compositing tools, and improves workflows across Blender.
 
-Blender
-=======
+The feature set will continue to grow as ideas are implemented and refined. This repository contains the source code for the BleedingEdge build.
 
-Blender is the free and open source 3D creation suite.
-It supports the entirety of the 3D pipeline—modeling, rigging, animation, simulation, rendering, compositing,
-motion tracking and video editing.
-
-![Blender screenshot](https://code.blender.org/wp-content/uploads/2018/12/springrg.jpg "Blender screenshot")
-
-Project Pages
+Project Focus
 -------------
 
-- [Main Website](http://www.blender.org)
-- [Reference Manual](https://docs.blender.org/manual/en/latest/index.html)
-- [User Community](https://www.blender.org/community/)
+- Interactive modeling and mesh editing with Geometry Nodes.
+- Artist-focused compositing, image processing, and motion effects.
+- Workflow improvements that extend Blender’s existing editors and tools.
 
-Development
------------
+Building
+--------
 
-- [Build Instructions](https://developer.blender.org/docs/handbook/building_blender/)
-- [Code Review & Bug Tracker](https://projects.blender.org)
-- [Developer Forum](https://devtalk.blender.org)
-- [Developer Documentation](https://developer.blender.org/docs/)
-
+BleedingEdge is built from Blender source. Follow the [Blender build instructions](https://developer.blender.org/docs/handbook/building_blender/) to prepare the required dependencies and build environment.
 
 License
 -------
