@@ -1501,7 +1501,11 @@ static void blf_texture_draw(const GlyphBLF *g,
                              const int y2)
 {
   BLI_assert(size_t(g_batch.glyph_len) < ARRAY_SIZE(g_batch.glyph_data));
-  GlyphQuad &glyph_data = g_batch.glyph_data[g_batch.glyph_len++];
+  const int glyph_index = g_batch.glyph_len++;
+  GlyphQuad &glyph_data = g_batch.glyph_data[glyph_index];
+  if (g_batch.visibility) {
+    g_batch.visibility_indices[glyph_index] = g_batch.visibility_index;
+  }
   /* One vertex per glyph, instancing expands it into a quad. */
   glyph_data.position = int4(
       x1 + g_batch.ofs[0], y1 + g_batch.ofs[1], x2 + g_batch.ofs[0], y2 + g_batch.ofs[1]);

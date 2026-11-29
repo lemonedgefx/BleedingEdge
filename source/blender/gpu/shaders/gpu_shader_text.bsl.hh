@@ -95,11 +95,11 @@ struct VertOut {
   [[flat]] int2 glyph_dim;
 };
 
-[[vertex]] void main_vert([[resource_table]] const Resources &srt,
-                          [[instance_index]] const int inst_index,
-                          [[vertex_id]] const int vert_id,
-                          [[out]] VertOut &v_out,
-                          [[position]] float4 &out_pos)
+void glyph_vertex(const Resources &srt,
+                  const int inst_index,
+                  const int vert_id,
+                  VertOut &v_out,
+                  float4 &out_pos)
 {
   int glyph_index = inst_index;
 
@@ -127,6 +127,35 @@ struct VertOut {
                          quad);
 
   out_pos = srt.ModelViewProjectionMatrix * float4(final_pos, 0.0f, 1.0f);
+}
+
+[[vertex]] void main_vert([[resource_table]] const Resources &srt,
+                          [[instance_index]] const int inst_index,
+                          [[vertex_id]] const int vert_id,
+                          [[out]] VertOut &v_out,
+                          [[position]] float4 &out_pos)
+{
+  glyph_vertex(srt, inst_index, vert_id, v_out, out_pos);
+}
+
+struct Visibility {
+  [[storage(1, read)]] const uint (&visible)[];
+  [[storage(2, read)]] const int (&indices)[];
+};
+
+[[vertex]] void main_vert_visibility([[resource_table]] const Resources &srt,
+                                     [[resource_table]] const Visibility &visibility,
+                                     [[instance_index]] const int inst_index,
+                                     [[vertex_id]] const int vert_id,
+                                     [[out]] VertOut &v_out,
+                                     [[position]] float4 &out_pos)
+{
+  glyph_vertex(srt, inst_index, vert_id, v_out, out_pos);
+  const int index = visibility.indices[inst_index];
+  if (index >= 0 && visibility.visible[index] == 0u) {
+    /* Clip all four vertices of every glyph in the hidden label. */
+    out_pos = float4(2.0f, 2.0f, 2.0f, 1.0f);
+  }
 }
 
 struct FragOut {
@@ -275,3 +304,5 @@ struct FragOut {
 }  // namespace builtin::text
 
 PipelineGraphic gpu_shader_text(builtin::text::main_vert, builtin::text::main_frag);
+PipelineGraphic gpu_shader_text_visibility(builtin::text::main_vert_visibility,
+                                            builtin::text::main_frag);

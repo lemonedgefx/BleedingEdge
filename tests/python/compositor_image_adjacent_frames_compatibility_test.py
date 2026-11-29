@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0-or-later
 
-"""Create with the old executable, verify with the new executable. No fixture is overwritten."""
+"""Check that Image nodes saved before adjacent frame outputs still work."""
 
 from array import array
 from pathlib import Path
@@ -42,7 +42,7 @@ def main():
         tree.links.new(node.outputs['Image'], output.inputs['Image'])
         assert 'Previous Frame' not in node.outputs, 'Create this fixture using the old build'
         bpy.ops.wm.save_as_mainfile(filepath=str(path))
-        print('FLOW_LEGACY_FIXTURE_CREATED', bpy.app.build_hash, flush=True)
+        print('LEGACY_IMAGE_FIXTURE_CREATED', bpy.app.build_hash, flush=True)
         return
     bpy.ops.wm.open_mainfile(filepath=str(path), load_ui=False)
     tree = bpy.data.node_groups['LegacyImageWorkflow']
@@ -67,7 +67,7 @@ def main():
         rendered.pixels.foreach_get(data)
         assert max(abs(v - (0.2, 0.4, 0.6, 1)[i % 4]) for i, v in enumerate(data)) < 0.0001
         bpy.data.images.remove(rendered)
-    print('FLOW_LEGACY_IMAGE_COMPATIBILITY_OK', flush=True)
+    print('LEGACY_IMAGE_COMPATIBILITY_OK', flush=True)
 
 
 if __name__ == '__main__':

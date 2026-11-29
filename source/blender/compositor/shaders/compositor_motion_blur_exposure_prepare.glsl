@@ -33,7 +33,7 @@ void main()
   {
     atomicOr(statistics_buf[2], 1u);
   }
-  imageStore(seeds_img, texel, int4(!reconstruct_background || moving ? int2(-1) : texel, 0, 0));
+  imageStore(seeds_img, texel, int4(moving ? int2(-1) : texel, 0, 0));
   if (moving) {
     uint index = atomicAdd(statistics_buf[0], 1u);
     sources_buf[index] = uint(texel.y * size.x + texel.x);

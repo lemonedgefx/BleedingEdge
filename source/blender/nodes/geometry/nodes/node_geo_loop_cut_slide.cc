@@ -28,9 +28,10 @@ static void node_declare(NodeDeclarationBuilder &b)
       .description("Seed edges whose quad rings receive loop cuts");
   b.add_input<decl::Int>("Cuts"_ustr)
       .default_value(1)
-      .min(1)
+      .min(0)
       .max(100)
-      .description("Number of loops to insert in every selected edge ring");
+      .description(
+          "Number of loops to insert in every selected edge ring. Zero leaves the mesh unchanged");
   b.add_input<decl::Float>("Factor"_ustr)
       .default_value(0.0f)
       .min(-1.0f)
@@ -69,12 +70,17 @@ static void node_geo_exec(GeoNodeExecParams params)
 {
   GeometrySet geometry_set = params.extract_input<GeometrySet>("Mesh"_ustr);
   const Field<bool> selection_field = params.extract_input<Field<bool>>("Selection"_ustr);
-  const int cuts = std::clamp(params.extract_input<int>("Cuts"_ustr), 1, 1000);
+  const int cuts = std::clamp(params.extract_input<int>("Cuts"_ustr), 0, 1000);
   const float factor = std::clamp(params.extract_input<float>("Factor"_ustr), -1.0f, 1.0f);
   const std::optional<std::string> loops_id = params.get_output_anonymous_attribute_id_if_needed(
       "Loops"_ustr);
   const std::optional<std::string> loop_index_id =
       params.get_output_anonymous_attribute_id_if_needed("Loop Index"_ustr);
+
+  if (cuts == 0 && !loop_index_id && !loops_id) {
+    params.set_output("Mesh"_ustr, std::move(geometry_set));
+    return;
+  }
 
   int skipped_rings = 0;
   geometry::foreach_real_geometry(geometry_set, [&](GeometrySet &geometry_set) {
@@ -83,29 +89,30 @@ static void node_geo_exec(GeoNodeExecParams params)
       return;
     }
 
-    const bke::MeshFieldContext field_context{*mesh, bke::AttrDomain::Edge};
-    fn::FieldEvaluator evaluator{field_context, mesh->edges_num};
-    evaluator.set_selection(selection_field);
-    evaluator.evaluate();
-    const IndexMask selection = evaluator.get_evaluated_selection_as_mask();
+    if (cuts > 0) {
+      const bke::MeshFieldContext field_context{*mesh, bke::AttrDomain::Edge};
+      fn::FieldEvaluator evaluator{field_context, mesh->edges_num};
+      evaluator.set_selection(selection_field);
+      evaluator.evaluate();
+      const IndexMask selection = evaluator.get_evaluated_selection_as_mask();
 
-    if (!selection.is_empty()) {
-      geometry::LoopCutSlideResult result = geometry::loop_cut_and_slide_mesh(
-          *mesh,
-          selection,
-          cuts,
-          factor,
-          loop_index_id ? StringRef(*loop_index_id) : StringRef(),
-          loops_id ? StringRef(*loops_id) : StringRef());
-      skipped_rings += result.skipped_rings;
-      if (result.mesh) {
-        geometry_set.replace_mesh(result.mesh);
-        return;
+      if (!selection.is_empty()) {
+        geometry::LoopCutSlideResult result = geometry::loop_cut_and_slide_mesh(
+            *mesh,
+            selection,
+            cuts,
+            factor,
+            loop_index_id ? StringRef(*loop_index_id) : StringRef(),
+            loops_id ? StringRef(*loops_id) : StringRef());
+        skipped_rings += result.skipped_rings;
+        if (result.mesh) {
+          geometry_set.replace_mesh(result.mesh);
+          return;
+        }
       }
     }
 
-    /* Anonymous outputs must still have their documented fallback when the selection is empty or
-     * contains no valid quad ring. */
+    /* Provide the documented field values on the mesh when no loops were created. */
     if (loop_index_id) {
       fill_default_loop_indices(*geometry_set.get_mesh_for_write(), *loop_index_id);
     }

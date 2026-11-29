@@ -876,54 +876,43 @@ void blur(Context &context,
   Result background = context.create_result(ResultType::Int2, ResultPrecision::Half);
   Result foreground_image = context.create_result(ResultType::Color);
   Result foreground_coverage = context.create_result(ResultType::Float);
-  if (velocity.meta_data.is_estimated_motion) {
-    /* Footage only tells us the visible colour. Do not flood from pixels whose flow was
-     * rejected, or assume a clean plate exists behind their neighbours. */
-    background.allocate_single_value();
-    background.set_single_value(JUMP_FLOODING_NON_FLOODED_VALUE);
-    foreground_image.share_data(image);
-    foreground_coverage.allocate_single_value();
-    foreground_coverage.set_single_value(1.0f);
+  /* Reconstruct the background under moving pixels without adding a sharp copy
+   * of their current silhouette. This is the same estimate used by curved paths. */
+  Result seeds = context.create_result(ResultType::Int2, ResultPrecision::Half);
+  seeds.allocate_texture(domain);
+  foreground_image.allocate_texture(domain);
+  foreground_coverage.allocate_texture(domain);
+  if (context.use_gpu()) {
+    gpu::Shader *shader = context.get_shader("compositor_motion_blur_linear_background");
+    GPU_shader_bind(shader);
+    GPU_shader_uniform_1f(shader, "shutter_speed", shutter);
+    image.bind_as_texture(shader, "input_tx");
+    gpu::Texture *velocity_texture = velocity.bind_as_texture_or_single_value(shader,
+                                                                              "velocity_tx");
+    seeds.bind_as_image(shader, "seeds_img");
+    foreground_image.bind_as_image(shader, "foreground_img");
+    foreground_coverage.bind_as_image(shader, "coverage_img");
+    compute_dispatch_threads_at_least(shader, domain.data_size);
+    GPU_shader_unbind();
+    image.unbind_as_texture();
+    velocity.unbind_as_texture_or_single_value(velocity_texture);
+    seeds.unbind_as_image();
+    foreground_image.unbind_as_image();
+    foreground_coverage.unbind_as_image();
   }
   else {
-    /* Reconstruct the background under moving pixels without adding a sharp copy
-     * of their current silhouette. This is the same estimate used by curved paths. */
-    Result seeds = context.create_result(ResultType::Int2, ResultPrecision::Half);
-    seeds.allocate_texture(domain);
-    foreground_image.allocate_texture(domain);
-    foreground_coverage.allocate_texture(domain);
-    if (context.use_gpu()) {
-      gpu::Shader *shader = context.get_shader("compositor_motion_blur_linear_background");
-      GPU_shader_bind(shader);
-      GPU_shader_uniform_1f(shader, "shutter_speed", shutter);
-      image.bind_as_texture(shader, "input_tx");
-      gpu::Texture *velocity_texture = velocity.bind_as_texture_or_single_value(shader,
-                                                                                "velocity_tx");
-      seeds.bind_as_image(shader, "seeds_img");
-      foreground_image.bind_as_image(shader, "foreground_img");
-      foreground_coverage.bind_as_image(shader, "coverage_img");
-      compute_dispatch_threads_at_least(shader, domain.data_size);
-      GPU_shader_unbind();
-      image.unbind_as_texture();
-      velocity.unbind_as_texture_or_single_value(velocity_texture);
-      seeds.unbind_as_image();
-      foreground_image.unbind_as_image();
-      foreground_coverage.unbind_as_image();
-    }
-    else {
-      parallel_for(domain.data_size, [&](const int2 texel) {
-        const float4 color = float4(image.load_pixel<Color>(texel));
-        const float4 motion = velocity.load_pixel<float4, true>(texel) * shutter;
-        const bool moving = color != float4(0.0f) && math::max(math::length(motion.xy()),
-                                                               math::length(motion.zw())) >= 1e-5f;
-        seeds.store_pixel(texel, initialize_jump_flooding_value(texel, !moving));
-        foreground_image.store_pixel(texel, Color(moving ? color : float4(0.0f)));
-        foreground_coverage.store_pixel(texel, moving ? 1.0f : 0.0f);
-      });
-    }
-    jump_flooding(context, seeds, background);
-    seeds.release();
+    parallel_for(domain.data_size, [&](const int2 texel) {
+      const float4 color = float4(image.load_pixel<Color>(texel));
+      const float4 motion = velocity.load_pixel<float4, true>(texel) * shutter;
+      const bool moving = color != float4(0.0f) &&
+                          math::max(math::length(motion.xy()), math::length(motion.zw())) >= 1e-5f;
+      seeds.store_pixel(texel, initialize_jump_flooding_value(texel, !moving));
+      foreground_image.store_pixel(texel, Color(moving ? color : float4(0.0f)));
+      foreground_coverage.store_pixel(texel, moving ? 1.0f : 0.0f);
+    });
   }
+  jump_flooding(context, seeds, background);
+  seeds.release();
   if (context.use_gpu()) {
     blur_gpu(context,
              image,

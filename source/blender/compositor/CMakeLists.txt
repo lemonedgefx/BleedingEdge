@@ -244,8 +244,6 @@ set(GLSL_SRC
   shaders/infos/compositor_movie_distortion_infos.hh
   shaders/infos/compositor_node_tree_infos.hh
   shaders/infos/compositor_normalize_infos.hh
-  shaders/infos/compositor_optical_flow_infos.hh
-  shaders/infos/compositor_flow_tools_infos.hh
   shaders/infos/compositor_ocio_infos.hh
   shaders/infos/compositor_pad_infos.hh
   shaders/infos/compositor_parallel_reduction_infos.hh
@@ -357,16 +355,6 @@ set(GLSL_SRC
   shaders/compositor_motion_blur.glsl
   shaders/compositor_movie_distortion.glsl
   shaders/compositor_normalize.glsl
-  shaders/compositor_optical_flow_prepare.glsl
-  shaders/compositor_optical_flow_downsample.glsl
-  shaders/compositor_optical_flow_gradients.glsl
-  shaders/compositor_optical_flow_initialize.glsl
-  shaders/compositor_optical_flow_upsample.glsl
-  shaders/compositor_optical_flow_iterate.glsl
-  shaders/compositor_optical_flow_output.glsl
-  shaders/compositor_flow_to_speed.glsl
-  shaders/compositor_flow_visualize.glsl
-  shaders/compositor_flow_interpolate.glsl
   shaders/compositor_pad.glsl
   shaders/compositor_parallel_reduction.glsl
   shaders/compositor_pixelate.glsl
@@ -436,8 +424,6 @@ set(GLSL_SRC
   shaders/library/gpu_shader_compositor_motion_blur_linear_lib.glsl
   shaders/library/gpu_shader_compositor_motion_blur_shutter_lib.glsl
   shaders/library/gpu_shader_compositor_nodetree_type.glsl
-  shaders/library/gpu_shader_compositor_optical_flow.glsl
-  shaders/library/gpu_shader_compositor_flow_tools.glsl
   shaders/library/gpu_shader_compositor_ocio_processor.glsl
   shaders/library/gpu_shader_compositor_ocio_processor_lib.glsl
   shaders/library/gpu_shader_compositor_posterize.glsl

@@ -421,16 +421,9 @@ class VectorBlurOperation : public NodeOperation {
     const FalloffType falloff = get_falloff();
     const ShutterCurve &curve = get_shutter_curve();
     const int minimum_samples = get_samples_count();
-    const bool reconstruct_background = !velocity.meta_data.is_estimated_motion;
 
     Result seeds = context().create_result(ResultType::Int2, ResultPrecision::Half);
-    if (reconstruct_background) {
-      seeds.allocate_texture(domain);
-    }
-    else {
-      seeds.allocate_single_value();
-      seeds.set_single_value(JUMP_FLOODING_NON_FLOODED_VALUE);
-    }
+    seeds.allocate_texture(domain);
     Array<int64_t> sources(pixels);
     std::atomic<int64_t> sources_count(0);
     std::atomic<bool> nonlinear(false);
@@ -451,9 +444,7 @@ class VectorBlurOperation : public NodeOperation {
       }
       const bool moving = color != float4(0.0f) &&
                           math::max(motion_path_reach(previous), motion_path_reach(next)) >= 0.5f;
-      if (reconstruct_background) {
-        seeds.store_pixel(texel, initialize_jump_flooding_value(texel, !moving));
-      }
+      seeds.store_pixel(texel, initialize_jump_flooding_value(texel, !moving));
       if (moving) {
         const int64_t index = sources_count.fetch_add(1, std::memory_order_relaxed);
         sources[index] = int64_t(texel.y) * size.x + texel.x;
@@ -471,12 +462,7 @@ class VectorBlurOperation : public NodeOperation {
     }
 
     Result flooded = context().create_result(ResultType::Int2, ResultPrecision::Half);
-    if (reconstruct_background) {
-      jump_flooding(context(), seeds, flooded);
-    }
-    else {
-      flooded.share_data(seeds);
-    }
+    jump_flooding(context(), seeds, flooded);
     Array<float4> accumulation(pixels, float4(0.0f));
     threading::parallel_for(IndexRange(sources_count.load()), 16, [&](const IndexRange range) {
       for (const int64_t index : range) {
@@ -517,8 +503,7 @@ class VectorBlurOperation : public NodeOperation {
       const int2 seed = flooded.load_pixel<int2, true>(texel);
       const bool has_background = seed != JUMP_FLOODING_NON_FLOODED_VALUE;
       const float4 original = float4(input.load_pixel<Color>(texel));
-      /* With estimated motion, keep the current pixel for uncovered samples. */
-      float4 background = reconstruct_background ? float4(0.0f) : original;
+      float4 background(0.0f);
       if (has_background) {
         background = float4(input.load_pixel<Color>(seed));
       }
@@ -546,7 +531,6 @@ class VectorBlurOperation : public NodeOperation {
     Result &depth = get_input("Z");
     const Domain domain = compute_domain();
     const int64_t pixels = int64_t(domain.data_size.x) * domain.data_size.y;
-    const bool reconstruct_background = !velocity.meta_data.is_estimated_motion;
     gpu::StorageBuf *statistics = GPU_storagebuf_create_ex(
         sizeof(uint32_t) * 4, nullptr, GPU_USAGE_DEVICE_ONLY, __func__);
     gpu::StorageBuf *sources = GPU_storagebuf_create_ex(
@@ -557,7 +541,6 @@ class VectorBlurOperation : public NodeOperation {
     gpu::Shader *shader = context().get_shader("compositor_motion_blur_exposure_prepare");
     GPU_shader_bind(shader);
     bind_motion_settings(shader);
-    GPU_shader_uniform_1b(shader, "reconstruct_background", reconstruct_background);
     input.bind_as_texture(shader, "input_tx");
     gpu::Texture *velocity_texture = velocity.bind_as_texture_or_single_value(shader,
                                                                               "velocity_tx");
@@ -590,12 +573,7 @@ class VectorBlurOperation : public NodeOperation {
       return;
     }
     Result flooded = context().create_result(ResultType::Int2, ResultPrecision::Half);
-    if (reconstruct_background) {
-      jump_flooding(context(), seeds, flooded);
-    }
-    else {
-      flooded.share_data(seeds);
-    }
+    jump_flooding(context(), seeds, flooded);
     gpu::StorageBuf *accumulation = GPU_storagebuf_create_ex(
         sizeof(float4) * pixels, nullptr, GPU_USAGE_DEVICE_ONLY, __func__);
     GPU_storagebuf_clear_to_zero(accumulation);
@@ -636,7 +614,6 @@ class VectorBlurOperation : public NodeOperation {
 
     shader = context().get_shader("compositor_motion_blur");
     GPU_shader_bind(shader);
-    GPU_shader_uniform_1b(shader, "use_current_background", !reconstruct_background);
     input.bind_as_texture(shader, "input_tx");
     flooded.bind_as_texture(shader, "background_tx");
     GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
@@ -717,8 +694,7 @@ static void node_register()
 
   cmp_node_type_base(&ntype, "CompositorNodeVecBlur"_ustr, CMP_NODE_VECBLUR);
   ntype.ui_name = "Vector Blur";
-  ntype.ui_description =
-      "Blur the image along motion vectors from a render pass or estimated motion";
+  ntype.ui_description = "Blur the image along motion vectors";
   ntype.enum_name_legacy = "VECBLUR";
   ntype.nclass = NODE_CLASS_OP_FILTER;
   ntype.declare = node_declare;

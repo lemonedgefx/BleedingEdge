@@ -11074,10 +11074,6 @@ static void rna_def_nodes(BlenderRNA *brna)
   define("CompositorNode", "CompositorNodeHueSat");
   define("CompositorNode", "CompositorNodeColorMatch");
   define("CompositorNode", "CompositorNodeFilmGrain");
-  define("CompositorNode", "CompositorNodeOpticalFlow");
-  define("CompositorNode", "CompositorNodeFlowToSpeed");
-  define("CompositorNode", "CompositorNodeFlowVisualize");
-  define("CompositorNode", "CompositorNodeFlowInterpolate");
   define("CompositorNode", "CompositorNodeRelight");
   define("CompositorNode", "CompositorNodeIBK");
   define("CompositorNode", "CompositorNodeIDMask");

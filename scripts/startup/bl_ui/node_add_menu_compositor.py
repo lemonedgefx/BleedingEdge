@@ -327,17 +327,6 @@ class NODE_MT_compositor_node_vector_base(node_add_menu.NodeMenu):
 
     def draw(self, context):
         layout = self.layout
-        self.node_operator(layout, "CompositorNodeOpticalFlow")
-        self.node_operator(layout, "CompositorNodeFlowToSpeed")
-        self.node_operator(layout, "CompositorNodeFlowVisualize")
-        self.node_operator(layout, "CompositorNodeFlowInterpolate")
-        layout.separator()
-        props = layout.operator("node.add_optical_flow_workflow", text="Footage Motion Blur")
-        props.mode = 'MOTION_BLUR'
-        props.use_transform = True
-        props = layout.operator("node.add_optical_flow_workflow", text="Frame Interpolate")
-        props.mode = 'INTERPOLATE'
-        props.use_transform = True
         self.node_operator(layout, "ShaderNodeCombineXYZ")
         self.node_operator(layout, "FunctionNodeGetVectorComponent")
         props = self.node_operator(layout, "ShaderNodeMapRange")

@@ -100,16 +100,6 @@ set(SRC_GLSL_COMP
   compositor_motion_blur.glsl
   compositor_movie_distortion.glsl
   compositor_normalize.glsl
-  compositor_optical_flow_prepare.glsl
-  compositor_optical_flow_downsample.glsl
-  compositor_optical_flow_gradients.glsl
-  compositor_optical_flow_initialize.glsl
-  compositor_optical_flow_upsample.glsl
-  compositor_optical_flow_iterate.glsl
-  compositor_optical_flow_output.glsl
-  compositor_flow_to_speed.glsl
-  compositor_flow_visualize.glsl
-  compositor_flow_interpolate.glsl
   compositor_pad.glsl
   compositor_parallel_reduction.glsl
   compositor_pixelate.glsl

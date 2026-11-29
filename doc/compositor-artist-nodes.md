@@ -1,8 +1,8 @@
 # Compositor artist nodes: phased implementation
 
 These are native compositor nodes. The implementation adds new node types;
-existing node types and saved defaults are not replaced. All three are now included in the single
-Windows Release build, alongside Optical Flow and the existing custom features.
+existing node types and saved defaults are not replaced. All three are included in the
+Windows Release build.
 
 ## Phase 1: Color Match
 
@@ -98,8 +98,6 @@ Completed against the Blender 5.3.0 Alpha Windows Release executable on 2026-10-
   correction; the lock/unlock operator, captured values, and undo/redo passed. The test waits for
   compositor jobs to finish between operations, preserving the production job-safety guard.
 - All three node types instantiate. The Add-menu script is installed with the build.
-- Optical Flow's independent 21-case suite also passes CPU/OpenGL/Vulkan and persistence; see
-  [Optical Flow](compositor-optical-flow.md) for its separate contract and limitations.
 
 These are analytical regression results, not production-shot visual approval or a performance
 benchmark. Automatic grain estimation and physically complete relighting remain unimplemented.

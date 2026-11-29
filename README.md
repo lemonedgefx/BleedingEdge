@@ -4,12 +4,12 @@ linking to external resources instead of including content in-line.
 See 'release/text/readme.html' for the end user read-me.
 -->
 
-Blender
-=======
+BleedingEdge
+============
 
-Blender is the free and open source 3D creation suite.
-It supports the entirety of the 3D pipeline—modeling, rigging, animation, simulation, rendering, compositing,
-motion tracking and video editing.
+BleedingEdge is an evolving Blender source fork exploring new creative tools and workflows across 3D creation and compositing. It builds on Blender's open-source foundation, with custom features developed and refined over time.
+
+This repository contains the source code for the BleedingEdge build. For information about Blender itself, visit the project pages below.
 
 ![Blender screenshot](https://code.blender.org/wp-content/uploads/2018/12/springrg.jpg "Blender screenshot")
 

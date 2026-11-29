@@ -78,8 +78,6 @@ void RealizeOnDomainOperation::execute()
   else {
     this->realize_on_domain_cpu(output_texel_to_input_sampler);
   }
-  this->get_result().meta_data.is_estimated_motion =
-      this->get_input().meta_data.is_estimated_motion;
 }
 
 float2 RealizeOnDomainOperation::compute_corrective_translation()

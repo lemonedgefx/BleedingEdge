@@ -30,9 +30,6 @@ struct CryptomatteMetaData {
 struct MetaData {
   /* The result stores non color data, which is not to be color-managed. */
   bool is_non_color_data = false;
-  /* Zero speed in motion estimated from images can mean a missing measurement. It is not
-   * evidence of stationary background that can be revealed by motion blur. */
-  bool is_estimated_motion = false;
   /* Stores Cryptomatte meta data. This will only be initialized for results that represent
    * Cryptomatte information. See the CryptomatteMetaData structure for more information. */
   CryptomatteMetaData cryptomatte;

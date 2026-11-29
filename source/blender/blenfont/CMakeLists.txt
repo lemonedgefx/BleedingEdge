@@ -20,6 +20,7 @@ set(SRC
   intern/blf_glyph_curves.cc
   intern/blf_thumbs.cc
   BLF_api.hh
+  BLF_draw_visibility.hh
   BLF_enums.hh
   intern/blf_internal.hh
   intern/blf_internal_types.hh

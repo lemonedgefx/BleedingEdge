@@ -27,7 +27,7 @@ void main()
     imageStore(output_img, texel, float4(sum.xyz / sum.w, 1.0f));
     return;
   }
-  float4 background = use_current_background ? original : float4(0.0f);
+  float4 background = float4(0.0f);
   if (has_background) {
     background = texture_load(input_tx, seed);
   }

@@ -37,6 +37,7 @@
 #include "BLO_blend_validate.hh"
 
 #include "ED_asset.hh"
+#include "ED_geometry_viewer.hh"
 #include "ED_gpencil_legacy.hh"
 #include "ED_object.hh"
 #include "ED_outliner.hh"
@@ -58,6 +59,8 @@ namespace blender {
 
 /** We only need this locally. */
 static CLG_LogRef LOG = {"undo"};
+
+static constexpr char viewer_node_layout_undo_name[] = "Move Nodes (Viewer Edit Mode)";
 
 /* -------------------------------------------------------------------- */
 /** \name Generic Undo System Access
@@ -102,6 +105,16 @@ void ED_undo_group_end(bContext *C)
 
 void ED_undo_push(bContext *C, const char *str, UndoEncodeHints hints)
 {
+  /* A Viewer proxy is a runtime snapshot, not source mesh data. Its selection changes must not
+   * create local edit-mesh undo steps referring to an object which the graph commit deletes. */
+  if (ed::space_node::geometry_viewer_selection_owns_edit_mesh(*C)) {
+    if (CTX_wm_view3d(C)) {
+      return;
+    }
+    /* A property edit in another editor belongs to ordinary global undo. End the temporary
+     * session first instead of swallowing that unrelated user's undo step. */
+    ed::space_node::geometry_viewer_selection_end_all(*C);
+  }
   CLOG_INFO(&LOG, "Push '%s'", str);
   WM_file_tag_modified();
 
@@ -163,7 +176,8 @@ void ED_undo_push(bContext *C, const char *str, UndoEncodeHints hints)
 static void ed_undo_step_pre(bContext *C,
                              wmWindowManager *wm,
                              const enum eUndoStepDir undo_dir,
-                             ReportList *reports)
+                             ReportList *reports,
+                             const bool viewer_layout_step = false)
 {
   BLI_assert(ELEM(undo_dir, STEP_UNDO, STEP_REDO));
 
@@ -174,6 +188,9 @@ static void ed_undo_step_pre(bContext *C,
    * or they can just lead to freezing job in some other cases */
   ED_preview_kill_jobs_for_undo(wm, bmain);
   WM_jobs_kill_all(wm);
+
+  ed::space_node::geometry_viewer_node_layout_undo_begin(*C, viewer_layout_step);
+  ed::space_node::geometry_viewer_selection_end_all(*C);
 
   if (G.debug & G_DEBUG_IO) {
     if (bmain->lock != nullptr) {
@@ -210,12 +227,15 @@ static void ed_undo_step_post(bContext *C,
   Scene *scene = CTX_data_scene(C);
 
   /* App-Handlers (post). */
+  ed::space_node::geometry_viewer_selection_undo_cleanup(*C);
   {
     wm->op_undo_depth++;
     BKE_callback_exec_id(
         bmain, &scene->id, (undo_dir == STEP_UNDO) ? BKE_CB_EVT_UNDO_POST : BKE_CB_EVT_REDO_POST);
     wm->op_undo_depth--;
   }
+
+  ed::space_node::geometry_viewer_node_layout_undo_end(*C);
 
   if (G.debug & G_DEBUG_IO) {
     if (bmain->lock != nullptr) {
@@ -256,7 +276,16 @@ static wmOperatorStatus ed_undo_step_direction(bContext *C,
 
   wmWindowManager *wm = CTX_wm_manager(C);
 
-  ed_undo_step_pre(C, wm, step, reports);
+  const UndoStep *layout_step = wm->runtime->undo_stack->step_active;
+  if (step == STEP_REDO && layout_step) {
+    layout_step = layout_step->next;
+    while (layout_step && layout_step->skip) {
+      layout_step = layout_step->next;
+    }
+  }
+  const bool viewer_layout_step = layout_step &&
+                                  STREQ(layout_step->name, viewer_node_layout_undo_name);
+  ed_undo_step_pre(C, wm, step, reports, viewer_layout_step);
 
   if (step == STEP_UNDO) {
     BKE_undosys_step_undo(wm->runtime->undo_stack, C);
@@ -552,15 +581,24 @@ static UndoEncodeHints undo_encode_hints_from_context(bContext *C, const char *s
 
 void ED_undo_push_op(bContext *C, wmOperator *op)
 {
+  if (ed::space_node::geometry_viewer_selection_skip_operator_undo(*C, *op->type)) {
+    return;
+  }
+  const bool viewer_layout = ed::space_node::geometry_viewer_node_layout_undo_push_prepare(
+      *C, *op->type);
   UndoEncodeHints hints = undo_encode_hints_from_context(C, op->type->name);
 
   /* in future, get undo string info? */
-  ED_undo_push(C, op->type->name, hints);
+  ED_undo_push(C, viewer_layout ? viewer_node_layout_undo_name : op->type->name, hints);
 }
 
 void ED_undo_grouped_push_op(bContext *C, wmOperator *op)
 {
-  const char *str = (op->type->undo_group[0] != '\0') ? op->type->undo_group : op->type->name;
+  const bool viewer_layout = ed::space_node::geometry_viewer_node_layout_undo_push_prepare(
+      *C, *op->type);
+  const char *str = viewer_layout                     ? viewer_node_layout_undo_name :
+                    (op->type->undo_group[0] != '\0') ? op->type->undo_group :
+                                                        op->type->name;
   UndoEncodeHints hints = undo_encode_hints_from_context(C, str);
   ED_undo_grouped_push(C, str, hints);
 }

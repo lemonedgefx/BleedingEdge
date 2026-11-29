@@ -26,7 +26,7 @@ static void node_declare(NodeDeclarationBuilder &b)
       .description("Mesh whose elements to dissolve");
   b.add_output<decl::Geometry>("Mesh"_ustr).propagate_all_geometry().align_with_previous();
   b.add_input<decl::Bool>("Selection"_ustr)
-      .default_value(true)
+      .default_value(false)
       .hide_value()
       .evaluated_geometry_field()
       .description("The elements to dissolve");

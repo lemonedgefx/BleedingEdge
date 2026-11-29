@@ -951,6 +951,18 @@ void Instance::draw_v3d(Manager &manager, View &view)
 
     infront.prepass.draw_line(resources.overlay_line_in_front_fb, manager, view);
   }
+  if (state.show_text) {
+    gpu::Texture *in_front_depth = resources.depth_in_front_tx;
+    if (resources.depth_in_front_alloc_tx.is_valid() && state.v3d->shading.type <= OB_SOLID) {
+      /* The fallback attachment is not initialized by Workbench. */
+      in_front_depth = nullptr;
+    }
+    DRW_text_cache_compute_visibility(state.dt,
+                                      resources.shaders->viewer_text_visibility,
+                                      view.persmat(),
+                                      resources.depth_tx,
+                                      in_front_depth);
+  }
   {
     /* Copy depth at the end of the prepass to avoid splitting the main render pass. */
     /* TODO(fclem): Better get rid of it. */

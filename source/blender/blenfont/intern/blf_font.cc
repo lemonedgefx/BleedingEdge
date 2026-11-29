@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 
 #include <ft2build.h>
 
@@ -43,7 +44,9 @@
 
 #include "GPU_batch.hh"
 #include "GPU_matrix.hh"
+#include "GPU_shader.hh"
 #include "GPU_state.hh"
+#include "GPU_storage_buffer.hh"
 
 #include "blf_internal.hh"
 #include "blf_internal_types.hh"
@@ -59,6 +62,8 @@ namespace blender {
 /* Batching buffer for drawing. */
 
 BatchBLF g_batch;
+/* This shader must be released before the GPU backend is shut down. */
+static std::optional<gpu::StaticShader> glyph_visibility_shader;
 
 /* `freetype2` handle ONLY for this file! */
 static FT_Library ft_lib = nullptr;
@@ -199,8 +204,13 @@ static void blf_batch_draw_init()
 static void blf_batch_draw_exit()
 {
   GPU_BATCH_DISCARD_SAFE(g_batch.batch);
+  glyph_visibility_shader.reset();
   if (g_batch.glyph_buf) {
     GPU_storagebuf_free(g_batch.glyph_buf);
+  }
+  if (g_batch.visibility_indices_buf) {
+    GPU_storagebuf_free(g_batch.visibility_indices_buf);
+    g_batch.visibility_indices_buf = nullptr;
   }
 }
 
@@ -322,7 +332,26 @@ void blf_batch_draw()
   GPU_storagebuf_update(g_batch.glyph_buf, g_batch.glyph_data);
   GPU_storagebuf_bind(g_batch.glyph_buf, 0);
 
-  GPU_batch_program_set_builtin(g_batch.batch, GPU_SHADER_TEXT);
+  gpu::Shader *visibility_shader = nullptr;
+  if (g_batch.visibility) {
+    if (!glyph_visibility_shader) {
+      glyph_visibility_shader.emplace("gpu_shader_text_visibility");
+    }
+    visibility_shader = glyph_visibility_shader->get();
+  }
+  if (visibility_shader) {
+    if (!g_batch.visibility_indices_buf) {
+      g_batch.visibility_indices_buf = GPU_storagebuf_create_ex(
+          sizeof(g_batch.visibility_indices), nullptr, GPU_USAGE_STREAM, __func__);
+    }
+    GPU_storagebuf_update(g_batch.visibility_indices_buf, g_batch.visibility_indices);
+    GPU_batch_set_shader(g_batch.batch, visibility_shader);
+    GPU_storagebuf_bind(g_batch.visibility, 1);
+    GPU_storagebuf_bind(g_batch.visibility_indices_buf, 2);
+  }
+  else {
+    GPU_batch_program_set_builtin(g_batch.batch, GPU_SHADER_TEXT);
+  }
   GPU_batch_texture_bind(g_batch.batch, "glyph", texture);
   /* Setup texture width mask and shift, so that shader can avoid costly divisions. */
   int tex_width = GPU_texture_width(texture);
@@ -332,6 +361,10 @@ void blf_batch_draw()
   GPU_batch_uniform_1i(g_batch.batch, "glyph_tex_width_shift", width_shift);
   GPU_batch_draw_advanced(g_batch.batch, 0, 4, 0, g_batch.glyph_len);
 
+  if (visibility_shader) {
+    GPU_storagebuf_unbind(g_batch.visibility);
+    GPU_storagebuf_unbind(g_batch.visibility_indices_buf);
+  }
   GPU_blend(GPU_BLEND_NONE);
 
   GPU_texture_unbind(texture);
@@ -347,6 +380,10 @@ static void blf_batch_draw_end()
 
 void BLF_batch_discard()
 {
+  if (g_batch.visibility_indices_buf) {
+    GPU_storagebuf_free(g_batch.visibility_indices_buf);
+    g_batch.visibility_indices_buf = nullptr;
+  }
   if (g_batch.glyph_buf) {
     GPU_storagebuf_free(g_batch.glyph_buf);
     g_batch.glyph_buf = GPU_storagebuf_create_ex(

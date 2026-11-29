@@ -9,10 +9,12 @@
 #pragma once
 
 #include "BLI_color.hh"
+#include "BLI_math_matrix.hh"
 #include "BLI_math_quaternion_types.hh"
 #include "BLI_string_utf8.hh"
 
 #include "DNA_curve_types.h"
+#include "DNA_object_types.h"
 #include "DNA_pointcloud_types.h"
 
 #include "BKE_attribute.hh"
@@ -76,7 +78,8 @@ class AttributeTexts : Overlay {
     switch (object.type) {
       case OB_MESH: {
         const Mesh &mesh = DRW_object_get_data_for_drawing<Mesh>(object);
-        add_mesh_attributes_to_text_cache(state, mesh, object_to_world);
+        const bool in_front = state.use_in_front && (object.dtx & OB_DRAW_IN_FRONT);
+        add_mesh_attributes_to_text_cache(state, mesh, object_to_world, in_front);
         break;
       }
       case OB_POINTCLOUD: {
@@ -104,6 +107,12 @@ class AttributeTexts : Overlay {
   }
 
  private:
+  struct MeshTextVisibility {
+    Span<float3> positions;
+    Span<int2> triangle_ranges;
+    bool in_front;
+  };
+
   void add_attributes_to_text_cache(DRWTextStore *dt,
                                     bke::AttributeAccessor attribute_accessor,
                                     const float4x4 &object_to_world)
@@ -121,7 +130,8 @@ class AttributeTexts : Overlay {
 
   void add_mesh_attributes_to_text_cache(const State &state,
                                          const Mesh &mesh,
-                                         const float4x4 &object_to_world)
+                                         const float4x4 &object_to_world,
+                                         const bool in_front)
   {
     const bke::AttributeAccessor attributes = mesh.attributes();
     if (!attributes.contains(".viewer")) {
@@ -131,6 +141,14 @@ class AttributeTexts : Overlay {
     const bke::GAttributeReader attribute = attributes.lookup(".viewer");
     const bke::AttrDomain domain = attribute.domain;
     const VArraySpan<float3> positions = *attributes.lookup<float3>("position", domain);
+    Array<int2> triangle_ranges;
+    const MeshTextVisibility *visibility = nullptr;
+    MeshTextVisibility mesh_visibility;
+    if (!state.xray_flag_enabled) {
+      triangle_ranges = DRW_text_cache_add_visibility_mesh(state.dt, mesh, domain, object_to_world);
+      mesh_visibility = {positions, triangle_ranges, in_front};
+      visibility = &mesh_visibility;
+    }
 
     if (domain == bke::AttrDomain::Corner) {
       const CPPType &type = attribute.varray.type();
@@ -168,11 +186,14 @@ class AttributeTexts : Overlay {
           }
         }
       });
-      add_values_to_text_cache(
-          state.dt, attribute.varray, corner_positions.as_span(), object_to_world);
+      add_values_to_text_cache(state.dt,
+                               attribute.varray,
+                               corner_positions.as_span(),
+                               object_to_world,
+                               visibility);
     }
     else {
-      add_values_to_text_cache(state.dt, attribute.varray, positions, object_to_world);
+      add_values_to_text_cache(state.dt, attribute.varray, positions, object_to_world, visibility);
     }
   }
 
@@ -192,7 +213,8 @@ class AttributeTexts : Overlay {
   static void add_text_to_cache(DRWTextStore *dt,
                                 const float3 &position,
                                 const StringRef text,
-                                const uchar4 &color)
+                                const uchar4 &color,
+                                const int visibility_index)
   {
     DRW_text_cache_add(dt,
                        position,
@@ -203,13 +225,15 @@ class AttributeTexts : Overlay {
                        DRW_TEXT_CACHE_GLOBALSPACE,
                        color,
                        true,
-                       true);
+                       true,
+                       visibility_index);
   }
 
   static void add_lines_to_cache(DRWTextStore *dt,
                                  const float3 &position,
                                  const Span<StringRef> lines,
-                                 const uchar4 &color)
+                                 const uchar4 &color,
+                                 const int visibility_index)
   {
     const float text_size = ui::style_get()->widget.points;
     const float line_height = text_size * 1.1f * UI_SCALE_FAC;
@@ -225,14 +249,16 @@ class AttributeTexts : Overlay {
                          DRW_TEXT_CACHE_GLOBALSPACE,
                          color,
                          true,
-                         true);
+                         true,
+                         visibility_index);
     }
   }
 
   void add_values_to_text_cache(DRWTextStore *dt,
                                 const GVArray &values,
                                 const Span<float3> positions,
-                                const float4x4 &object_to_world)
+                                const float4x4 &object_to_world,
+                                const MeshTextVisibility *visibility = nullptr)
   {
     uchar col[4];
     ui::theme::get_color_4ubv(TH_TEXT_HI, col);
@@ -241,54 +267,64 @@ class AttributeTexts : Overlay {
       const VArray<T> &values_typed = values.typed<T>();
       for (const int i : values.index_range()) {
         const float3 position = math::transform_point(object_to_world, positions[i]);
+        int visibility_index = -1;
+        if (visibility) {
+          /* Corner labels are moved for readability, but visibility uses the actual corner. */
+          const float3 anchor = visibility->positions.data() == positions.data() ?
+                                    position :
+                                    math::transform_point(object_to_world, visibility->positions[i]);
+          visibility_index = DRW_text_cache_add_visibility_anchor(
+              dt, anchor, visibility->triangle_ranges[i], visibility->in_front);
+        }
+        const auto add_text = [&](const StringRef text) {
+          add_text_to_cache(dt, position, text, col, visibility_index);
+        };
+        const auto add_lines = [&](const Span<StringRef> lines) {
+          add_lines_to_cache(dt, position, lines, col, visibility_index);
+        };
         const T &value = values_typed[i];
 
         if constexpr (std::is_same_v<T, bool>) {
           char numstr[64];
           const size_t numstr_len = STRNCPY_UTF8_RLEN(numstr, value ? "True" : "False");
           ui::theme::get_color_blend_3ubv(TH_TEXT_HI, value ? TH_SUCCESS : TH_ERROR, 0.5f, col);
-          add_text_to_cache(dt, position, StringRef(numstr, numstr_len), col);
+          add_text(StringRef(numstr, numstr_len));
         }
         else if constexpr (std::is_same_v<T, int8_t>) {
           char numstr[64];
           const size_t numstr_len = SNPRINTF_UTF8_RLEN(numstr, "%d", int(value));
-          add_text_to_cache(dt, position, StringRef(numstr, numstr_len), col);
+          add_text(StringRef(numstr, numstr_len));
         }
         else if constexpr (std::is_same_v<T, int>) {
           char numstr[64];
           const size_t numstr_len = SNPRINTF_UTF8_RLEN(numstr, "%d", value);
-          add_text_to_cache(dt, position, StringRef(numstr, numstr_len), col);
+          add_text(StringRef(numstr, numstr_len));
         }
         else if constexpr (std::is_same_v<T, int2>) {
           char x_str[64], y_str[64];
           const size_t x_str_len = SNPRINTF_UTF8_RLEN(x_str, "X: %d", value.x);
           const size_t y_str_len = SNPRINTF_UTF8_RLEN(y_str, "Y: %d", value.y);
-          add_lines_to_cache(
-              dt, position, {StringRef(x_str, x_str_len), StringRef(y_str, y_str_len)}, col);
+          add_lines({StringRef(x_str, x_str_len), StringRef(y_str, y_str_len)});
         }
         else if constexpr (std::is_same_v<T, float>) {
           char numstr[64];
           const size_t numstr_len = SNPRINTF_UTF8_RLEN(numstr, "%g", value);
-          add_text_to_cache(dt, position, StringRef(numstr, numstr_len), col);
+          add_text(StringRef(numstr, numstr_len));
         }
         else if constexpr (std::is_same_v<T, float2>) {
           char x_str[64], y_str[64];
           const size_t x_str_len = SNPRINTF_UTF8_RLEN(x_str, "X: %g", value.x);
           const size_t y_str_len = SNPRINTF_UTF8_RLEN(y_str, "Y: %g", value.y);
-          add_lines_to_cache(
-              dt, position, {StringRef(x_str, x_str_len), StringRef(y_str, y_str_len)}, col);
+          add_lines({StringRef(x_str, x_str_len), StringRef(y_str, y_str_len)});
         }
         else if constexpr (std::is_same_v<T, float3>) {
           char x_str[64], y_str[64], z_str[64];
           const size_t x_str_len = SNPRINTF_UTF8_RLEN(x_str, "X: %g", value.x);
           const size_t y_str_len = SNPRINTF_UTF8_RLEN(y_str, "Y: %g", value.y);
           const size_t z_str_len = SNPRINTF_UTF8_RLEN(z_str, "Z: %g", value.z);
-          add_lines_to_cache(dt,
-                             position,
-                             {StringRef(x_str, x_str_len),
-                              StringRef(y_str, y_str_len),
-                              StringRef(z_str, z_str_len)},
-                             col);
+          add_lines({StringRef(x_str, x_str_len),
+                     StringRef(y_str, y_str_len),
+                     StringRef(z_str, z_str_len)});
         }
         else if constexpr (std::is_same_v<T, ColorGeometry4b>) {
           const ColorGeometry4f color = color::decode(value);
@@ -297,13 +333,10 @@ class AttributeTexts : Overlay {
           const size_t g_str_len = SNPRINTF_UTF8_RLEN(g_str, "G: %.3f", color.g);
           const size_t b_str_len = SNPRINTF_UTF8_RLEN(b_str, "B: %.3f", color.b);
           const size_t a_str_len = SNPRINTF_UTF8_RLEN(a_str, "A: %.3f", color.a);
-          add_lines_to_cache(dt,
-                             position,
-                             {StringRef(r_str, r_str_len),
-                              StringRef(g_str, g_str_len),
-                              StringRef(b_str, b_str_len),
-                              StringRef(a_str, a_str_len)},
-                             col);
+          add_lines({StringRef(r_str, r_str_len),
+                     StringRef(g_str, g_str_len),
+                     StringRef(b_str, b_str_len),
+                     StringRef(a_str, a_str_len)});
         }
         else if constexpr (std::is_same_v<T, ColorGeometry4f>) {
           char r_str[64], g_str[64], b_str[64], a_str[64];
@@ -311,13 +344,10 @@ class AttributeTexts : Overlay {
           const size_t g_str_len = SNPRINTF_UTF8_RLEN(g_str, "G: %.3f", value.g);
           const size_t b_str_len = SNPRINTF_UTF8_RLEN(b_str, "B: %.3f", value.b);
           const size_t a_str_len = SNPRINTF_UTF8_RLEN(a_str, "A: %.3f", value.a);
-          add_lines_to_cache(dt,
-                             position,
-                             {StringRef(r_str, r_str_len),
-                              StringRef(g_str, g_str_len),
-                              StringRef(b_str, b_str_len),
-                              StringRef(a_str, a_str_len)},
-                             col);
+          add_lines({StringRef(r_str, r_str_len),
+                     StringRef(g_str, g_str_len),
+                     StringRef(b_str, b_str_len),
+                     StringRef(a_str, a_str_len)});
         }
         else if constexpr (std::is_same_v<T, math::Quaternion>) {
           char w_str[64], x_str[64], y_str[64], z_str[64];
@@ -325,13 +355,10 @@ class AttributeTexts : Overlay {
           const size_t x_str_len = SNPRINTF_UTF8_RLEN(x_str, "X: %.3f", value.x);
           const size_t y_str_len = SNPRINTF_UTF8_RLEN(y_str, "Y: %.3f", value.y);
           const size_t z_str_len = SNPRINTF_UTF8_RLEN(z_str, "Z: %.3f", value.z);
-          add_lines_to_cache(dt,
-                             position,
-                             {StringRef(w_str, w_str_len),
-                              StringRef(x_str, x_str_len),
-                              StringRef(y_str, y_str_len),
-                              StringRef(z_str, z_str_len)},
-                             col);
+          add_lines({StringRef(w_str, w_str_len),
+                     StringRef(x_str, x_str_len),
+                     StringRef(y_str, y_str_len),
+                     StringRef(z_str, z_str_len)});
         }
         else if constexpr (std::is_same_v<T, float4x4>) {
           float3 location;
@@ -351,12 +378,9 @@ class AttributeTexts : Overlay {
           char scale_str[64];
           const size_t scale_str_len = SNPRINTF_UTF8_RLEN(
               scale_str, "Scale: %.3f, %.3f, %.3f", scale.x, scale.y, scale.z);
-          add_lines_to_cache(dt,
-                             position,
-                             {StringRef(location_str, location_str_len),
-                              StringRef(rotation_str, rotation_str_len),
-                              StringRef(scale_str, scale_str_len)},
-                             col);
+          add_lines({StringRef(location_str, location_str_len),
+                     StringRef(rotation_str, rotation_str_len),
+                     StringRef(scale_str, scale_str_len)});
         }
         else {
           BLI_assert_unreachable();

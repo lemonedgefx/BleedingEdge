@@ -89,8 +89,6 @@ set(SRC
   nodes/node_composite_movie_distortion.cc
   nodes/node_composite_normal.cc
   nodes/node_composite_normalize.cc
-  nodes/node_composite_optical_flow.cc
-  nodes/node_composite_flow_tools.cc
   nodes/node_composite_pixelate.cc
   nodes/node_composite_plane_track_deform.cc
   nodes/node_composite_posterize.cc

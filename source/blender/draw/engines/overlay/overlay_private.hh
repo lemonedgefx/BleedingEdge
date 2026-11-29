@@ -456,6 +456,7 @@ class ShaderModule {
   StaticShader anti_aliasing = {"overlay_antialiasing_pipeline"};
   StaticShader armature_degrees_of_freedom = shader_clippable("overlay_armature_dof");
   StaticShader attribute_viewer_mesh = shader_clippable("overlay_viewer_attribute_mesh");
+  StaticShader viewer_text_visibility = {"draw_viewer_text_visibility"};
   StaticShader attribute_viewer_pointcloud = shader_clippable(
       "overlay_viewer_attribute_pointcloud");
   StaticShader attribute_viewer_gsplat = shader_clippable("overlay_viewer_attribute_gsplat");

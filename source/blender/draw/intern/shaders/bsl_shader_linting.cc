@@ -23,6 +23,7 @@
 #include "draw_shape.bsl.hh"                   /* IWYU pragma: export */
 #include "draw_view.bsl.hh"                    /* IWYU pragma: export */
 #include "draw_view_finalize.bsl.hh"           /* IWYU pragma: export */
+#include "draw_viewer_text_visibility.bsl.hh"  /* IWYU pragma: export */
 #include "draw_visibility.bsl.hh"              /* IWYU pragma: export */
 #include "subdiv_attrib_interp.bsl.hh"         /* IWYU pragma: export */
 #include "subdiv_common.bsl.hh"                /* IWYU pragma: export */

@@ -26,6 +26,7 @@
 #include "BLI_string.hh"
 
 #include "BLF_api.hh"
+#include "BLF_draw_visibility.hh"
 
 #include "IMB_colormanagement.hh"
 
@@ -539,6 +540,19 @@ void BLF_batch_draw_begin()
   g_batch.enabled = true;
 }
 
+void BLF_batch_draw_begin_with_visibility(gpu::StorageBuf &visibility)
+{
+  BLF_batch_draw_begin();
+  g_batch.visibility = &visibility;
+  g_batch.visibility_index = -1;
+}
+
+void BLF_batch_draw_set_visibility_index(const int index)
+{
+  BLI_assert(g_batch.visibility != nullptr);
+  g_batch.visibility_index = index;
+}
+
 void BLF_batch_draw_flush()
 {
   if (g_batch.enabled) {
@@ -550,6 +564,7 @@ void BLF_batch_draw_end()
 {
   BLI_assert(g_batch.enabled == true);
   blf_batch_draw(); /* Draw remaining glyphs */
+  g_batch.visibility = nullptr;
   g_batch.enabled = false;
 }
 

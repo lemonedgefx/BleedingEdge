@@ -116,6 +116,11 @@ struct BatchBLF {
   FontBLF *font;
   gpu::Batch *batch;
   gpu::StorageBuf *glyph_buf;
+  /** Non-owning visibility mask for the current overlay text batch. */
+  gpu::StorageBuf *visibility;
+  gpu::StorageBuf *visibility_indices_buf;
+  int visibility_index;
+  int visibility_indices[BLF_BATCH_DRAW_LEN_MAX];
   int glyph_len;
   /** Copy of `font->pos`. */
   int ofs[2];

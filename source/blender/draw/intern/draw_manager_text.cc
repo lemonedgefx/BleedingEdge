@@ -6,18 +6,23 @@
  * \ingroup draw
  */
 
+#include <algorithm>
+
 #include "MEM_guardedalloc.h"
 
 #include "BLI_linear_allocator.hh"
+#include "BLI_math_base_c.hh"
 #include "BLI_math_color_c.hh"
 #include "BLI_math_geom_c.hh"
 #include "BLI_math_matrix.hh"
 #include "BLI_math_matrix_c.hh"
 #include "BLI_math_rotation_c.hh"
 #include "BLI_math_vector_c.hh"
+#include "BLI_offset_indices.hh"
 #include "BLI_rect.hh"
 #include "BLI_string.hh"
 
+#include "BKE_attribute.hh"
 #include "BKE_editmesh.hh"
 #include "BKE_editmesh_cache.hh"
 #include "BKE_global.hh"
@@ -34,8 +39,12 @@
 #include "DNA_userdef_types.h"
 #include "DNA_view3d_types.h"
 
+#include "GPU_compute.hh"
 #include "GPU_matrix.hh"
+#include "GPU_shader.hh"
 #include "GPU_state.hh"
+#include "GPU_storage_buffer.hh"
+#include "GPU_texture.hh"
 
 #include "ED_view3d.hh"
 
@@ -43,6 +52,7 @@
 #include "UI_resources.hh"
 
 #include "BLF_api.hh"
+#include "BLF_draw_visibility.hh"
 #include "WM_api.hh"
 
 #include "draw_manager_text.hh"
@@ -61,12 +71,21 @@ struct ViewCachedString {
   short flag;
   bool shadow;
   bool align_center;
+  int visibility_index;
 
   StringRef str;
 };
 
 struct DRWTextStore {
   Vector<ViewCachedString> cache_strings;
+  /** World-space position and In Front flag for each depth-tested label. */
+  Vector<float4> visibility_anchors;
+  /** Start and size in #visibility_triangle_indices for each anchor. */
+  Vector<int4> visibility_triangle_ranges;
+  Vector<float4> visibility_mesh_positions;
+  Vector<int4> visibility_mesh_triangles;
+  Vector<int> visibility_triangle_indices;
+  gpu::StorageBuf *visibility = nullptr;
   /** Backing storage for owned copies referenced by #ViewCachedString::str. */
   LinearAllocator<> string_allocator;
 };
@@ -81,6 +100,9 @@ void DRW_text_cache_destroy(DRWTextStore *dt)
   if (dt == nullptr) {
     return;
   }
+  if (dt->visibility) {
+    GPU_storagebuf_free(dt->visibility);
+  }
   MEM_delete(dt);
 }
 
@@ -93,7 +115,8 @@ void DRW_text_cache_add(DRWTextStore *dt,
                         short flag,
                         const uchar col[4],
                         const bool shadow,
-                        const bool align_center)
+                        const bool align_center,
+                        const int visibility_index)
 {
   ViewCachedString vos;
 
@@ -112,8 +135,182 @@ void DRW_text_cache_add(DRWTextStore *dt,
   vos.flag = flag;
   vos.shadow = shadow;
   vos.align_center = align_center;
+  vos.visibility_index = visibility_index;
 
   dt->cache_strings.append(vos);
+}
+
+Array<int2> DRW_text_cache_add_visibility_mesh(DRWTextStore *dt,
+                                              const Mesh &mesh,
+                                              const bke::AttrDomain domain,
+                                              const float4x4 &object_to_world)
+{
+  const int elements_num = mesh.attributes().domain_size(domain);
+  Array<int2> ranges(elements_num, int2(0));
+  const Span<int3> corner_tris = mesh.corner_tris();
+  if (corner_tris.is_empty() || ranges.is_empty()) {
+    return ranges;
+  }
+
+  const Span<int> corner_verts = mesh.corner_verts();
+  const Span<int> corner_edges = mesh.corner_edges();
+  const OffsetIndices<int> faces = mesh.faces();
+  const Span<int> tri_faces = ELEM(domain, bke::AttrDomain::Edge, bke::AttrDomain::Face) ?
+                                  mesh.corner_tri_faces() :
+                                  Span<int>();
+  const int vertex_start = int(dt->visibility_mesh_positions.size());
+  for (const float3 &position : mesh.vert_positions()) {
+    dt->visibility_mesh_positions.append(float4(math::transform_point(object_to_world, position),
+                                                1.0f));
+  }
+
+  const int triangle_start = int(dt->visibility_mesh_triangles.size());
+  Array<int3> triangle_elements(corner_tris.size());
+  Array<int> offsets(elements_num + 1, 0);
+  for (const int i : corner_tris.index_range()) {
+    const int3 corners = corner_tris[i];
+    const int3 verts(corner_verts[corners.x], corner_verts[corners.y], corner_verts[corners.z]);
+    dt->visibility_mesh_triangles.append(int4(verts + vertex_start, 0));
+
+    int3 elements(-1);
+    switch (domain) {
+      case bke::AttrDomain::Point:
+        elements = verts;
+        break;
+      case bke::AttrDomain::Corner:
+        elements = corners;
+        break;
+      case bke::AttrDomain::Face:
+        elements.x = tri_faces[i];
+        break;
+      case bke::AttrDomain::Edge: {
+        const IndexRange face = faces[tri_faces[i]];
+        for (const int j : IndexRange(3)) {
+          const int a = corners[j];
+          const int b = corners[(j + 1) % 3];
+          /* Only original mesh edges belong to this domain. */
+          if (bke::mesh::face_corner_next(face, a) == b) {
+            elements[j] = corner_edges[a];
+          }
+          else if (bke::mesh::face_corner_next(face, b) == a) {
+            elements[j] = corner_edges[b];
+          }
+        }
+        break;
+      }
+      default:
+        BLI_assert_unreachable();
+        break;
+    }
+    triangle_elements[i] = elements;
+    for (const int element : {elements.x, elements.y, elements.z}) {
+      if (element != -1) {
+        offsets[element]++;
+      }
+    }
+  }
+
+  const OffsetIndices<int> groups = offset_indices::accumulate_counts_to_offsets(offsets);
+  const int reference_start = int(dt->visibility_triangle_indices.size());
+  dt->visibility_triangle_indices.resize(reference_start + groups.total_size());
+  Array<int> next = groups.data().drop_back(1);
+  for (const int i : triangle_elements.index_range()) {
+    const int3 elements = triangle_elements[i];
+    for (const int element : {elements.x, elements.y, elements.z}) {
+      if (element != -1) {
+        dt->visibility_triangle_indices[reference_start + next[element]++] = triangle_start + i;
+      }
+    }
+  }
+  for (const int i : ranges.index_range()) {
+    const IndexRange range = groups[i];
+    ranges[i] = int2(reference_start + range.start(), range.size());
+  }
+  return ranges;
+}
+
+int DRW_text_cache_add_visibility_anchor(DRWTextStore *dt,
+                                        const float3 &position,
+                                        const int2 &triangle_range,
+                                        const bool in_front)
+{
+  dt->visibility_triangle_ranges.append(int4(triangle_range.x, triangle_range.y, 0, 0));
+  return int(dt->visibility_anchors.append_and_get_index(float4(position, float(in_front))));
+}
+
+void DRW_text_cache_compute_visibility(DRWTextStore *dt,
+                                       gpu::StaticShader &visibility_shader,
+                                       const float4x4 &view_projection,
+                                       gpu::Texture *scene_depth,
+                                       gpu::Texture *in_front_depth)
+{
+  if (dt->visibility_anchors.is_empty() || scene_depth == nullptr) {
+    return;
+  }
+  gpu::Shader *shader = visibility_shader.get();
+  if (!shader) {
+    return;
+  }
+
+  const int count = int(dt->visibility_anchors.size());
+  gpu::StorageBuf *anchors = GPU_storagebuf_create_ex(dt->visibility_anchors.as_span().size_in_bytes(),
+                                                      dt->visibility_anchors.data(),
+                                                      GPU_USAGE_STATIC,
+                                                      __func__);
+  /* Storage buffers require a 16-byte size alignment, including for meshes without faces. */
+  const int4 empty(0);
+  const auto upload = [&]<typename T>(const Span<T> values) {
+    return GPU_storagebuf_create_ex(values.is_empty() ? sizeof(empty) : values.size_in_bytes(),
+                                    values.is_empty() ? static_cast<const void *>(&empty) :
+                                                        static_cast<const void *>(values.data()),
+                                    GPU_USAGE_STATIC,
+                                    __func__);
+  };
+  Vector<int> &triangle_indices = dt->visibility_triangle_indices;
+  triangle_indices.resize((triangle_indices.size() + 3) / 4 * 4, 0);
+  gpu::StorageBuf *mesh_buffers[] = {
+      upload(dt->visibility_triangle_ranges.as_span()),
+      upload(dt->visibility_mesh_positions.as_span()),
+      upload(dt->visibility_mesh_triangles.as_span()),
+      upload(triangle_indices.as_span()),
+  };
+  if (!dt->visibility) {
+    const size_t mask_size = ((size_t(count) + 3) / 4) * 4 * sizeof(uint32_t);
+    dt->visibility = GPU_storagebuf_create_ex(mask_size, nullptr, GPU_USAGE_DEVICE_ONLY, __func__);
+  }
+
+  constexpr int group_size = 64;
+  const int groups = divide_ceil_u(count, group_size);
+  const int groups_x = std::min(groups, 1024);
+  const int groups_y = divide_ceil_u(groups, groups_x);
+  GPU_memory_barrier(GPU_BARRIER_FRAMEBUFFER | GPU_BARRIER_TEXTURE_FETCH);
+  GPU_shader_bind(shader);
+  GPU_shader_uniform_mat4(shader, "view_projection", view_projection.ptr());
+  GPU_shader_uniform_1i(shader, "anchor_count", count);
+  GPU_shader_uniform_1i(shader, "dispatch_width", groups_x * group_size);
+  GPU_shader_uniform_1b(shader, "has_in_front_depth", in_front_depth != nullptr);
+  GPU_texture_bind(scene_depth, GPU_shader_get_sampler_binding(shader, "scene_depth_tx"));
+  GPU_texture_bind(in_front_depth ? in_front_depth : scene_depth,
+                   GPU_shader_get_sampler_binding(shader, "in_front_depth_tx"));
+  GPU_storagebuf_bind(anchors, 0);
+  GPU_storagebuf_bind(dt->visibility, 1);
+  for (const int i : IndexRange(ARRAY_SIZE(mesh_buffers))) {
+    GPU_storagebuf_bind(mesh_buffers[i], i + 2);
+  }
+  GPU_compute_dispatch(shader, groups_x, groups_y, 1);
+  GPU_memory_barrier(GPU_BARRIER_SHADER_STORAGE);
+  GPU_storagebuf_unbind(dt->visibility);
+  GPU_storagebuf_unbind(anchors);
+  for (gpu::StorageBuf *buffer : mesh_buffers) {
+    GPU_storagebuf_unbind(buffer);
+    GPU_storagebuf_free(buffer);
+  }
+  GPU_texture_unbind(scene_depth);
+  if (in_front_depth) {
+    GPU_texture_unbind(in_front_depth);
+  }
+  GPU_shader_unbind();
+  GPU_storagebuf_free(anchors);
 }
 
 static void drw_text_cache_draw_ex(DRWTextStore *dt, const ARegion *region)
@@ -134,6 +331,9 @@ static void drw_text_cache_draw_ex(DRWTextStore *dt, const ARegion *region)
   float outline_light_color[4] = {1, 1, 1, 0.8f};
   bool outline_is_dark = true;
 
+  if (dt->visibility) {
+    BLF_batch_draw_begin_with_visibility(*dt->visibility);
+  }
   for (ViewCachedString &vos : dt->cache_strings) {
     if (vos.sco[0] != IS_CLIPPED) {
       if (col_pack_prev != vos.col.pack) {
@@ -162,12 +362,18 @@ static void drw_text_cache_draw_ex(DRWTextStore *dt, const ARegion *region)
       else {
         BLF_disable(font_id, BLF_SHADOW);
       }
+      if (dt->visibility) {
+        BLF_batch_draw_set_visibility_index(vos.visibility_index);
+      }
       BLF_draw_default(float(vos.sco[0] + vos.xoffs),
                        float(vos.sco[1] + vos.yoffs),
                        2.0f,
                        vos.str.data(),
                        size_t(vos.str.size()));
     }
+  }
+  if (dt->visibility) {
+    BLF_batch_draw_end();
   }
 
   GPU_matrix_pop();
