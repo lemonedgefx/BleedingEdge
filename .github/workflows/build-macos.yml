@@ -17,7 +17,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 360
     env:
-      BUILD_DIR: ${{ runner.temp }}/build_darwin
       NPROCS: 2
 
     steps:
@@ -49,13 +48,13 @@ jobs:
             --architecture arm64
 
       - name: Build Blender.app
-        run: make release ninja NPROCS=2 BUILD_DIR="$BUILD_DIR"
+        run: make release ninja NPROCS=2 BUILD_DIR="$RUNNER_TEMP/build_darwin"
 
       - name: Apply BleedingEdge app icon
         run: |
           iconset="$RUNNER_TEMP/bleedingedge.iconset"
           logo="release/datafiles/bleedingedge_logo.png"
-          app="$BUILD_DIR"_release/bin/Blender.app
+          app="$RUNNER_TEMP/build_darwin_release/bin/Blender.app"
           mkdir -p "$iconset"
 
           sips -z 16 16 "$logo" --out "$iconset/icon_16x16.png"
@@ -78,7 +77,7 @@ jobs:
         run: |
           mkdir -p dist
           ditto -c -k --sequesterRsrc --keepParent \
-            "$BUILD_DIR"_release/bin/Blender.app \
+            "$RUNNER_TEMP/build_darwin_release/bin/Blender.app" \
             "dist/BleedingEdge-macos-arm64.zip"
 
       - name: Upload unsigned build artifact
