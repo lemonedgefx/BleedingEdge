@@ -1,0 +1,90 @@
+name: Build macOS (Apple Silicon)
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build BleedingEdge for macOS
+    if: github.ref == 'refs/heads/public-release'
+    runs-on: macos-15
+    timeout-minutes: 360
+    env:
+      BUILD_DIR: ${{ runner.temp }}/build_darwin
+      NPROCS: 2
+
+    steps:
+      - name: Check out public-release source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: false
+
+      - name: Check runner tools and capacity
+        run: |
+          xcodebuild -version
+          cmake --version
+          ninja --version
+          git lfs version
+          df -h /
+          sysctl -n hw.memsize
+
+      - name: Fetch the splash image from Git LFS
+        run: |
+          git lfs install --local
+          git lfs pull --include="release/datafiles/splash.png,release/datafiles/bleedingedge_logo.png"
+
+      - name: Download Blender macOS libraries
+        run: |
+          python3 build_files/utils/make_update.py \
+            --no-blender \
+            --no-lfs-fallback \
+            --architecture arm64
+
+      - name: Build Blender.app
+        run: make release ninja NPROCS=2 BUILD_DIR="$BUILD_DIR"
+
+      - name: Apply BleedingEdge app icon
+        run: |
+          iconset="$RUNNER_TEMP/bleedingedge.iconset"
+          logo="release/datafiles/bleedingedge_logo.png"
+          app="$BUILD_DIR"_release/bin/Blender.app
+          mkdir -p "$iconset"
+
+          sips -z 16 16 "$logo" --out "$iconset/icon_16x16.png"
+          sips -z 32 32 "$logo" --out "$iconset/icon_16x16@2x.png"
+          sips -z 32 32 "$logo" --out "$iconset/icon_32x32.png"
+          sips -z 64 64 "$logo" --out "$iconset/icon_32x32@2x.png"
+          sips -z 128 128 "$logo" --out "$iconset/icon_128x128.png"
+          sips -z 256 256 "$logo" --out "$iconset/icon_128x128@2x.png"
+          sips -z 256 256 "$logo" --out "$iconset/icon_256x256.png"
+          sips -z 512 512 "$logo" --out "$iconset/icon_256x256@2x.png"
+          sips -z 512 512 "$logo" --out "$iconset/icon_512x512.png"
+          sips -z 1024 1024 "$logo" --out "$iconset/icon_512x512@2x.png"
+
+          iconutil -c icns -o "$RUNNER_TEMP/bleedingedge.icns" "$iconset"
+          cp "$RUNNER_TEMP/bleedingedge.icns" \
+            "$app/Contents/Resources/blender_icon_legacy.icns"
+          plutil -remove CFBundleIconName "$app/Contents/Info.plist"
+
+      - name: Package app bundle
+        run: |
+          mkdir -p dist
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$BUILD_DIR"_release/bin/Blender.app \
+            "dist/BleedingEdge-macos-arm64.zip"
+
+      - name: Upload unsigned build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: BleedingEdge-macos-arm64-${{ github.sha }}
+          path: dist/BleedingEdge-macos-arm64.zip
+          if-no-files-found: error
+          retention-days: 7
